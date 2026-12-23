@@ -19,7 +19,7 @@ export default async function AccountDetailPage({
   searchParams,
 }: {
   params: Promise<{ cardId: string }>;
-  searchParams: Promise<{ month?: string; from?: string; to?: string }>;
+  searchParams: Promise<{ month?: string; from?: string; to?: string; replaced?: string }>;
 }) {
   const { cardId } = await params;
   const spParams = await searchParams;
@@ -86,6 +86,7 @@ export default async function AccountDetailPage({
       cardId={cardId}
       ownerName={ownerName}
       isOwner={card.owner_id === user.id}
+      reconnected={spParams.replaced === "1"}
     />
   );
 }

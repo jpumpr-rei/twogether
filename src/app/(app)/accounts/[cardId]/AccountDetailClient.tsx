@@ -5,7 +5,9 @@ import { useRouter } from "next/navigation";
 import TransactionSheet from "../../transactions/TransactionSheet";
 import DateFilterSheet from "@/components/ui/DateFilterSheet";
 import EditAccountNameSheet from "../EditAccountNameSheet";
+import ReplaceCardSheet from "./ReplaceCardSheet";
 import { removeCard } from "../actions";
+import { isCreditCard } from "@/lib/plaid/cardReplacement";
 import {
   dateFilterLabel,
   dateFilterToSearch,
@@ -22,6 +24,7 @@ export default function AccountDetailClient({
   cardId,
   ownerName,
   isOwner,
+  reconnected,
 }: {
   card: AccountCardRow;
   transactions: TxRow[];
@@ -31,6 +34,8 @@ export default function AccountDetailClient({
   ownerName: string;
   /** Whether the signed-in user is the account holder (linked the bank). */
   isOwner: boolean;
+  /** Back from reconnecting the bank to find a replacement card. */
+  reconnected: boolean;
 }) {
   const router = useRouter();
   const [, startTransition] = useTransition();
@@ -42,6 +47,8 @@ export default function AccountDetailClient({
   const [cardIsPrivate, setCardIsPrivate] = useState(card.is_private);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [removing, setRemoving] = useState(false);
+  const canReplace = isOwner && isCreditCard(card);
+  const [showReplace, setShowReplace] = useState(reconnected && canReplace);
 
   function refresh() {
     startTransition(() => router.refresh());
@@ -131,6 +138,14 @@ export default function AccountDetailClient({
               {" · "}<span className="text-gray-500 font-medium not-italic">{ownerName}</span>
             </p>
           </div>
+          {canReplace && (
+            <button
+              onClick={() => setShowReplace(true)}
+              className="text-orange-500 font-medium text-xs flex-shrink-0 hover:opacity-75 active:opacity-60"
+            >
+              Card replaced?
+            </button>
+          )}
         </div>
       </div>
 
@@ -297,6 +312,16 @@ export default function AccountDetailClient({
           holderName={ownerName}
           onClose={() => setShowEditName(false)}
           onSaved={(name, isPrivate) => { setCardName(name); setCardIsPrivate(isPrivate); setShowEditName(false); refresh(); }}
+        />
+      )}
+
+      {showReplace && (
+        <ReplaceCardSheet
+          cardId={cardId}
+          lastFour={card.last_four}
+          reconnected={reconnected}
+          onClose={() => setShowReplace(false)}
+          onReplaced={() => { setShowReplace(false); refresh(); }}
         />
       )}
 
