@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { usePlaidLink, PlaidLinkOnSuccess } from "react-plaid-link";
 import { useRouter } from "next/navigation";
+import { clearPendingReconnect, readPendingReconnect } from "@/lib/plaid/pendingReconnect";
 
 export default function PlaidOAuthPage() {
   const router = useRouter();
@@ -11,14 +12,26 @@ export default function PlaidOAuthPage() {
 
   // Fetch a fresh link token for the OAuth continuation
   useEffect(() => {
-    fetch("/api/plaid/create-link-token", { method: "POST" })
-      .then((r) => r.json())
-      .then((data) => setToken(data.link_token))
+    // Reconnecting an existing bank continues with the token it started with.
+    const pending = readPendingReconnect();
+    const linkToken = pending
+      ? Promise.resolve(pending.token)
+      : fetch("/api/plaid/create-link-token", { method: "POST" })
+          .then((r) => r.json())
+          .then((data) => data.link_token as string);
+    linkToken
+      .then(setToken)
       .catch(() => setStatus("Connection failed. Please try again."));
   }, []);
 
   const onSuccess = useCallback<PlaidLinkOnSuccess>(
     async (public_token, metadata) => {
+      const pending = readPendingReconnect();
+      if (pending) {
+        clearPendingReconnect();
+        router.push(`/accounts/${pending.cardId}?replaced=1`);
+        return;
+      }
       setStatus("Saving your account…");
       await fetch("/api/plaid/exchange-token", {
         method: "POST",
@@ -47,7 +60,11 @@ export default function PlaidOAuthPage() {
     receivedRedirectUri:
       typeof window !== "undefined" ? window.location.href : undefined,
     onSuccess,
-    onExit: () => router.push("/settings"),
+    onExit: () => {
+      const pending = readPendingReconnect();
+      clearPendingReconnect();
+      router.push(pending ? `/accounts/${pending.cardId}` : "/settings");
+    },
   });
 
   useEffect(() => {

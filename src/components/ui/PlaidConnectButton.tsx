@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { usePlaidLink, PlaidLinkOnSuccess } from "react-plaid-link";
 import { useRouter } from "next/navigation";
+import { clearPendingReconnect } from "@/lib/plaid/pendingReconnect";
 
 export default function PlaidConnectButton({
   label,
@@ -74,6 +75,7 @@ export default function PlaidConnectButton({
   }, [ready, token, open]);
 
   async function handleClick() {
+    clearPendingReconnect(); // An abandoned reconnect must not take over this one's return
     setFetching(true);
     setError(null);
     try {

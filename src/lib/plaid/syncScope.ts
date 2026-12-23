@@ -22,6 +22,8 @@ export type SyncCard = {
   plaid_access_token: string | null;
   plaid_account_id: string | null;
   plaid_sync_cursor?: string | null;
+  /** Ids this account had before its card was replaced (see cardReplacement.ts). */
+  plaid_previous_account_ids?: string[] | null;
 };
 
 /** One Plaid item (a bank login) and the accounts of it we hold cards for. */
@@ -60,6 +62,10 @@ export function planItems(
     }
     if (card.plaid_account_id) {
       items.get(card.plaid_item_id)!.accountToCard.set(card.plaid_account_id, card.id);
+    }
+    // Late charges on a replaced card's old number still belong to the same card.
+    for (const oldId of card.plaid_previous_account_ids ?? []) {
+      items.get(card.plaid_item_id)!.accountToCard.set(oldId, card.id);
     }
     if (visibleCardIds?.has(card.id)) itemsTheViewerSees.add(card.plaid_item_id);
   }
