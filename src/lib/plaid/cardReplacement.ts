@@ -5,8 +5,8 @@
  * drop the old account id and list the same account under a new one, so the new card's
  * transactions no longer match any card of ours. The fix is to point the existing card row
  * at the new id. Three things need care when that happens:
- *   • transactions already saved without a card have to be filed: the caller re-reads the
- *     item's full history once (`full` below)
+ *   • the new account's transactions were skipped until now, because it had no card: the
+ *     caller re-reads the item's full history once (`full` below)
  *   • the bank may send the old history again under the new id: it must not be saved twice
  *   • Plaid may retire the old id's transactions: that must not erase the history
  *

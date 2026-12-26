@@ -10,6 +10,10 @@
  * keeps its row id (and so its splits, note and manual category) and simply takes on
  * the settled transaction's Plaid ID and numbers.
  *
+ * Only accounts we hold a card for are saved. A bank login also returns transactions for
+ * accounts the user removed from the app; saved without a card, those would count in every
+ * total and be visible to the whole household, even if the account was private.
+ *
  * This module has no runtime imports so it can be unit tested directly
  * (see scripts/sync.test.mjs).
  */
@@ -40,7 +44,7 @@ export type SyncChanges = {
 
 export type ApplyParams = {
   coupleId: string;
-  /** Plaid account id -> cards.id */
+  /** Plaid account id -> cards.id. Transactions on any other account are not saved. */
   accountToCard: Map<string, string>;
   /** Auto-assigned category id for a transaction, or null. */
   categorize: (tx: PlaidTxLike) => string | null;
@@ -203,7 +207,8 @@ export async function applySyncChanges(
   // A transaction can appear in both `added` and `modified` in one run; the later entry wins.
   const incomingMap = new Map<string, PlaidTxLike>();
   for (const tx of [...changes.added, ...changes.modified]) incomingMap.set(tx.transaction_id, tx);
-  const incoming = [...incomingMap.values()];
+  const incoming = [...incomingMap.values()].filter((tx) => accountToCard.has(tx.account_id));
+  const skipped = [...incomingMap.values()].filter((tx) => !accountToCard.has(tx.account_id));
   const removedIds = [...new Set(changes.removed.map((r) => r.transaction_id))];
   if (incoming.length === 0 && removedIds.length === 0) return;
 
@@ -215,6 +220,12 @@ export async function applySyncChanges(
     if (tx.pending_transaction_id) lookupIds.add(tx.pending_transaction_id);
   }
   const existing = await fetchTxRows(supabase, coupleId, [...lookupIds]);
+
+  // A pending charge on one of our cards that settled on an account we don't know: the card was
+  // probably replaced. Keep the row, so its edits carry over once the new account is linked.
+  const awaitingLink = new Set(
+    skipped.map((tx) => tx.pending_transaction_id).filter((id) => !!id && !!existing.get(id)?.card_id)
+  );
 
   // ── Work out which pending row (if any) each incoming transaction replaces ──
   const pendingFor = new Map<string, TxRow>(); // incoming plaid id -> pending row it replaces
@@ -303,7 +314,7 @@ export async function applySyncChanges(
 
   for (const tx of incoming) {
     const plaidFields = {
-      card_id: accountToCard.get(tx.account_id) ?? null,
+      card_id: accountToCard.get(tx.account_id)!,
       merchant_name: tx.merchant_name ?? tx.name,
       amount: tx.amount,
       currency: tx.iso_currency_code ?? "USD",
@@ -408,6 +419,7 @@ export async function applySyncChanges(
   // Pending rows that were adopted/merged above are skipped; everything else Plaid
   // retired (e.g. a cancelled pending charge) is deleted.
   const deletable = removedIds.filter((id) => {
+    if (awaitingLink.has(id)) return false;
     const row = existing.get(id);
     return !(row && claimedRowIds.has(row.id));
   });

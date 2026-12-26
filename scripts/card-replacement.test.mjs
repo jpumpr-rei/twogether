@@ -205,3 +205,11 @@ test("a late charge resembling one the switch already matched stays separate", a
   await sync(db, { cards, replacements: new Map(), incremental: { ...none, added: [tx("n1")] } });
   assert.deepEqual(rowsOf(db), [["n0", "card-1"], ["n1", "card-1"]]);
 });
+test("charges skipped before the switch are all saved by it", async () => {
+  const db = new FakeDb();
+  const added = [tx("n1"), tx("n2", { date: "2026-12-11" })];
+  await sync(db, { replacements: new Map(), incremental: { ...none, added } });
+  assert.deepEqual(rowsOf(db), []);
+  await sync(db, { full: { ...none, added } });
+  assert.deepEqual(rowsOf(db), [["n1", "card-1"], ["n2", "card-1"]]);
+});
