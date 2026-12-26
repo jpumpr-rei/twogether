@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import Anthropic from "@anthropic-ai/sdk";
 import { createClient } from "@/lib/supabase/server";
+import { parseInsights } from "@/lib/ai/insights";
 import { SPEND_COLUMNS, fetchAllRows, toSpendPoints, type SpendTx } from "@/lib/spending";
 
 // Model is read from the AI_MODEL env var at runtime so it can be updated in
@@ -99,15 +100,16 @@ Return ONLY valid JSON with no extra text: {"insights":["insight1","insight2","i
     const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
     const response = await anthropic.messages.create({
       model: AI_MODEL,
-      max_tokens: 400,
+      // Room to spare: some models think before they answer, and a reply that is cut off is useless.
+      max_tokens: 4096,
       messages: [{ role: "user", content: prompt }],
     });
 
-    const text = response.content[0].type === "text" ? response.content[0].text.trim() : "";
-    const jsonStart = text.indexOf("{");
-    const jsonEnd = text.lastIndexOf("}");
-    const parsed = JSON.parse(text.slice(jsonStart, jsonEnd + 1));
-    return NextResponse.json({ insights: parsed.insights ?? [] });
+    const insights = parseInsights(response.content);
+    if (!insights) {
+      console.error(`AI insights: unreadable reply (stop reason: ${response.stop_reason})`);
+    }
+    return NextResponse.json({ insights: insights ?? [] });
   } catch (err) {
     console.error("AI insights error:", err);
     return NextResponse.json({ insights: [] });
