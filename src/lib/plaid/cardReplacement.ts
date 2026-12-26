@@ -228,7 +228,7 @@ export async function reconcileChanges(
 /**
  * Pairs re-sent charges with the rows we already hold, one to one: new transaction id -> the
  * id we hold. Date and amount must be equal. The merchant name often is not (a bank can send
- * "Arizmendi" first and "Arizmendi Cooperative" later), so the closest names pair up first.
+ * "Corner Bakery" first and "Corner Bakery Cooperative" later), so the closest names pair up first.
  */
 export function matchRepeats(txs: PlaidTxLike[], held: HeldRow[]): Map<string, string> {
   const repeatOf = new Map<string, string>();

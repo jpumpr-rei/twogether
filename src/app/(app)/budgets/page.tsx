@@ -1,35 +1,28 @@
 import { getAuth } from "@/lib/supabase/auth";
 import BudgetsClient from "./BudgetsClient";
 import { parseBudgetPeriod, budgetPeriodBounds, comparisonBounds } from "@/lib/budgetPeriod";
+import {
+  SPEND_COLUMNS,
+  fetchAllRows,
+  spendByCategory,
+  toSpendPoints,
+  totalCategorized,
+  type SpendPoint,
+  type SpendTx,
+} from "@/lib/spending";
 import type { CategoryRow, BudgetRow, BudgetSlot } from "./types";
 
-type SpendTx = {
-  category_id: string | null;
-  amount: number;
-  splits: { category_id: string | null; amount: number }[] | null;
-};
-
-// Splits are embedded in the same request (one round trip, and no long
-// .in("transaction_id", [...]) list that can overflow the URL and silently return nothing).
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-async function fetchSpendTxs(supabase: any, coupleId: string, startDate: string, endDate: string): Promise<SpendTx[]> {
-  const { data } = await supabase
-    .from("transactions")
-    .select("category_id, amount, splits:transaction_splits(category_id, amount)")
-    .eq("couple_id", coupleId)
-    .gte("date", startDate)
-    .lte("date", endDate);
-  return (data ?? []) as SpendTx[];
-}
-
-// Total spend for a comparison period: categorized transactions plus every positive split.
-function totalSpent(txs: SpendTx[]): number {
-  let total = 0;
-  for (const tx of txs) {
-    if (tx.category_id) total += tx.amount;
-    for (const s of tx.splits ?? []) if (s.amount > 0) total += s.amount;
-  }
-  return total;
+async function fetchSpending(supabase: any, coupleId: string, startDate: string, endDate: string) {
+  const txs = await fetchAllRows<SpendTx>(() =>
+    supabase
+      .from("transactions")
+      .select(SPEND_COLUMNS)
+      .eq("couple_id", coupleId)
+      .gte("date", startDate)
+      .lte("date", endDate)
+  );
+  return toSpendPoints(txs);
 }
 
 export default async function BudgetsPage({
@@ -47,7 +40,7 @@ export default async function BudgetsPage({
 
   // Everything below is independent of everything else once we know the household,
   // so it all runs in a single parallel batch.
-  const [categoriesResult, budgetsResult, currentTxs, prevTxs, yoyTxs] = await Promise.all([
+  const [categoriesResult, budgetsResult, currentSpend, prevSpend, yoySpend] = await Promise.all([
     coupleId
       ? supabase
           .from("categories")
@@ -65,12 +58,12 @@ export default async function BudgetsPage({
           .select("id, name, amount, period, category_id")
           .eq("couple_id", coupleId)
       : Promise.resolve({ data: [] }),
-    coupleId ? fetchSpendTxs(supabase, coupleId, startDate, endDate) : Promise.resolve([] as SpendTx[]),
+    coupleId ? fetchSpending(supabase, coupleId, startDate, endDate) : Promise.resolve([] as SpendPoint[]),
     coupleId && prevBounds
-      ? fetchSpendTxs(supabase, coupleId, prevBounds.startDate, prevBounds.endDate)
+      ? fetchSpending(supabase, coupleId, prevBounds.startDate, prevBounds.endDate)
       : Promise.resolve(null),
     coupleId && yoyBounds
-      ? fetchSpendTxs(supabase, coupleId, yoyBounds.startDate, yoyBounds.endDate)
+      ? fetchSpending(supabase, coupleId, yoyBounds.startDate, yoyBounds.endDate)
       : Promise.resolve(null),
   ]);
 
@@ -78,20 +71,10 @@ export default async function BudgetsPage({
   const budgets = (budgetsResult.data ?? []) as BudgetRow[];
 
   // Spending for the selected period (per category, for slot assembly)
-  const spending: Record<string, number> = {};
-  for (const tx of currentTxs) {
-    if (tx.category_id) {
-      spending[tx.category_id] = (spending[tx.category_id] ?? 0) + tx.amount;
-    }
-    for (const s of tx.splits ?? []) {
-      if (s.category_id && s.amount > 0) {
-        spending[s.category_id] = (spending[s.category_id] ?? 0) + s.amount;
-      }
-    }
-  }
-  const periodTotal = Object.values(spending).reduce((s, v) => s + v, 0);
-  const prevSpent = prevTxs ? totalSpent(prevTxs) : null;
-  const yoySpent = yoyTxs ? totalSpent(yoyTxs) : null;
+  const spending = spendByCategory(currentSpend);
+  const periodTotal = totalCategorized(currentSpend);
+  const prevSpent = prevSpend ? totalCategorized(prevSpend) : null;
+  const yoySpent = yoySpend ? totalCategorized(yoySpend) : null;
 
   const budgetMap = new Map(budgets.map((b) => [b.category_id ?? "", b]));
   const slots: BudgetSlot[] = categories

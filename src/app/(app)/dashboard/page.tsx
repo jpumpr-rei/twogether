@@ -1,11 +1,6 @@
 import { getAuth } from "@/lib/supabase/auth";
+import { SPEND_COLUMNS, fetchAllRows, toSpendPoints, type SpendTx } from "@/lib/spending";
 import DashboardClient from "./DashboardClient";
-
-export type TxPoint = {
-  amount: number;
-  date: string;
-  category_id: string | null;
-};
 
 export type CategoryInfo = {
   id: string;
@@ -52,18 +47,17 @@ export default async function DashboardPage() {
     );
   }
 
-  // 13 months of data for trend chart (current + 12 past)
-  const chartStart = new Date();
-  chartStart.setDate(1);
-  chartStart.setMonth(chartStart.getMonth() - 12);
-  const startDate = chartStart.toISOString().split("T")[0];
+  // The annual chart shows this year and the two before it, in full.
+  const startDate = `${new Date().getFullYear() - 2}-01-01`;
 
-  const [{ data: txData }, { data: catData }, { data: recentData }, { data: budgetData }] = await Promise.all([
-    supabase
-      .from("transactions")
-      .select("amount, date, category_id")
-      .eq("couple_id", coupleId)
-      .gte("date", startDate),
+  const [spendTxs, { data: catData }, { data: recentData }, { data: budgetData }] = await Promise.all([
+    fetchAllRows<SpendTx>(() =>
+      supabase
+        .from("transactions")
+        .select(SPEND_COLUMNS)
+        .eq("couple_id", coupleId)
+        .gte("date", startDate)
+    ),
     supabase
       .from("categories")
       .select("id, name, icon, color")
@@ -84,7 +78,7 @@ export default async function DashboardPage() {
   return (
     <DashboardClient
       name={name}
-      transactions={(txData ?? []) as TxPoint[]}
+      transactions={toSpendPoints(spendTxs)}
       categories={(catData ?? []) as CategoryInfo[]}
       recentTransactions={(recentData ?? []) as RecentTx[]}
       budgets={(budgetData ?? []) as BudgetInfo[]}

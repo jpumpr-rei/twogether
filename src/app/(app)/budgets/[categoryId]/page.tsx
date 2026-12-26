@@ -4,6 +4,7 @@ import CategoryDetailClient from "./CategoryDetailClient";
 import { parseBudgetPeriod, budgetPeriodBounds } from "@/lib/budgetPeriod";
 import type { CategoryRow, BudgetRow } from "../types";
 import type { CategoryInfo, TxRow } from "../../transactions/types";
+import { fetchAllRows, splitPortion } from "@/lib/spending";
 
 export default async function CategoryDetailPage({
   params,
@@ -35,7 +36,7 @@ export default async function CategoryDetailPage({
   // None of these depend on each other, so fetch them in one parallel batch:
   // the category itself, its budget, its direct transactions, all categories, and
   // the split rows attributed to it.
-  const [{ data: categoryData }, { data: budgetData }, txResult, catResult, splitResult] =
+  const [{ data: categoryData }, { data: budgetData }, directRows, catResult, splitLookup] =
     await Promise.all([
       supabase
         .from("categories")
@@ -51,25 +52,28 @@ export default async function CategoryDetailPage({
             .maybeSingle()
         : Promise.resolve({ data: null }),
       coupleId
-        ? supabase
-            .from("transactions")
-            .select(TX_SELECT)
-            .eq("couple_id", coupleId)
-            .eq("category_id", categoryId) // direct transactions — category_id matches
-            .gte("date", startDate)
-            .lte("date", endDate)
-            .order("date", { ascending: false })
-        : Promise.resolve({ data: [] }),
+        ? fetchAllRows(() =>
+            supabase
+              .from("transactions")
+              .select(TX_SELECT)
+              .eq("couple_id", coupleId)
+              .eq("category_id", categoryId) // direct transactions — category_id matches
+              .gte("date", startDate)
+              .lte("date", endDate)
+          )
+        : Promise.resolve([]),
       coupleId
         ? supabase.from("categories").select("id, name, icon, color").order("name")
         : Promise.resolve({ data: [] }),
       // All split rows attributed to this category (no date filter — filter by parent tx date below)
       coupleId
-        ? supabase
-            .from("transaction_splits")
-            .select("transaction_id, amount")
-            .eq("category_id", categoryId)
-        : Promise.resolve({ data: [] }),
+        ? fetchAllRows<{ transaction_id: string; amount: number }>(() =>
+            supabase
+              .from("transaction_splits")
+              .select("transaction_id, amount")
+              .eq("category_id", categoryId)
+          )
+        : Promise.resolve([]),
     ]);
 
   if (!categoryData) redirect("/budgets");
@@ -77,40 +81,44 @@ export default async function CategoryDetailPage({
   const budget = (budgetData as BudgetRow | null) ?? null;
 
   if (coupleId) {
-    const txData = txResult.data;
     const catData = catResult.data;
-    const splitLookup = splitResult.data;
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const directTxs = (txData ?? []).map((tx: any) => ({ ...tx, splits: tx.splits ?? [] })) as TxRow[];
+    const directTxs = directRows.map((tx: any) => ({ ...tx, splits: tx.splits ?? [] })) as TxRow[];
     const directTxIds = new Set(directTxs.map((t) => t.id));
 
     // Build map: parent tx id → split amount for this category
     // (splitLookup only contains splits for THIS category, used to find parent tx IDs
     //  and to compute the per-category spend amount for the progress bar)
     const splitsByTxId = new Map<string, number>();
-    for (const s of (splitLookup ?? []) as { transaction_id: string; amount: number }[]) {
-      splitsByTxId.set(s.transaction_id, s.amount);
+    for (const s of splitLookup) {
+      // One transaction can have several portions in the same category.
+      splitsByTxId.set(s.transaction_id, (splitsByTxId.get(s.transaction_id) ?? 0) + Number(s.amount));
     }
 
     // Fetch the parent transactions that were split into this category
     // (they have category_id = null so the direct query missed them)
-    let splitParentTxs: TxRow[] = [];
+    const splitParentTxs: TxRow[] = [];
     const splitParentIds = [...splitsByTxId.keys()].filter((id) => !directTxIds.has(id));
 
-    if (splitParentIds.length > 0) {
-      const { data: splitTxData } = await supabase
-        .from("transactions")
-        .select(TX_SELECT)
-        .eq("couple_id", coupleId)
-        .in("id", splitParentIds)
-        .gte("date", startDate)
-        .lte("date", endDate)
-        .order("date", { ascending: false });
-
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      splitParentTxs = (splitTxData ?? []).map((tx: any) => ({ ...tx, splits: tx.splits ?? [] })) as TxRow[];
-    }
+    // In short lists: a long .in() overflows the request URL and silently returns nothing.
+    const idLists = [];
+    for (let i = 0; i < splitParentIds.length; i += 100) idLists.push(splitParentIds.slice(i, i + 100));
+    const parentPages = await Promise.all(
+      idLists.map((ids) =>
+        fetchAllRows(() =>
+          supabase
+            .from("transactions")
+            .select(TX_SELECT)
+            .eq("couple_id", coupleId)
+            .in("id", ids)
+            .gte("date", startDate)
+            .lte("date", endDate)
+        )
+      )
+    );
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    splitParentTxs.push(...(parentPages.flat().map((tx: any) => ({ ...tx, splits: tx.splits ?? [] })) as TxRow[]));
 
     // Merge and re-sort by date descending
     const allBaseTxs = [...directTxs, ...splitParentTxs].sort((a, b) =>
@@ -121,7 +129,7 @@ export default async function CategoryDetailPage({
     // category's portion of the total amount in the list and progress bar.
     for (const tx of allBaseTxs) {
       if (splitsByTxId.has(tx.id)) {
-        splitAmountOverrides[tx.id] = splitsByTxId.get(tx.id)!;
+        splitAmountOverrides[tx.id] = splitPortion(tx.amount, splitsByTxId.get(tx.id)!);
       }
     }
 

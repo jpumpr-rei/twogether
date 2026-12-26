@@ -9,7 +9,8 @@ import {
   CartesianGrid, ReferenceLine,
 } from "recharts";
 import AIChatSheet from "./AIChatSheet";
-import type { TxPoint, CategoryInfo, RecentTx, BudgetInfo } from "./page";
+import type { SpendPoint } from "@/lib/spending";
+import type { CategoryInfo, RecentTx, BudgetInfo } from "./page";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -47,7 +48,7 @@ export default function DashboardClient({
   budgets,
 }: {
   name: string;
-  transactions: TxPoint[];
+  transactions: SpendPoint[];
   categories: CategoryInfo[];
   recentTransactions: RecentTx[];
   budgets: BudgetInfo[];

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import Anthropic from "@anthropic-ai/sdk";
 import { createClient } from "@/lib/supabase/server";
+import { SPEND_COLUMNS, fetchAllRows, toSpendPoints, type SpendTx } from "@/lib/spending";
 
 // Model is read from the AI_MODEL env var at runtime so it can be updated in
 // the Vercel dashboard without a code change or redeployment.
@@ -26,12 +27,14 @@ export async function GET() {
     const threeMonthsAgo = new Date(now.getFullYear(), now.getMonth() - 3, 1)
       .toISOString().split("T")[0];
 
-    const [{ data: txs }, { data: budgets }, { data: categories }] = await Promise.all([
-      supabase
-        .from("transactions")
-        .select("amount, date, category_id")
-        .eq("couple_id", coupleId)
-        .gte("date", threeMonthsAgo),
+    const [txs, { data: budgets }, { data: categories }] = await Promise.all([
+      fetchAllRows<SpendTx>(() =>
+        supabase
+          .from("transactions")
+          .select(SPEND_COLUMNS)
+          .eq("couple_id", coupleId)
+          .gte("date", threeMonthsAgo)
+      ),
       supabase
         .from("budgets")
         .select("amount, period, category_id")
@@ -46,7 +49,7 @@ export async function GET() {
 
     // Aggregate net spending per month per category
     const monthly: Record<string, Record<string, number>> = {};
-    for (const tx of (txs ?? [])) {
+    for (const tx of toSpendPoints(txs)) {
       const month = tx.date.slice(0, 7);
       const cat = tx.category_id ? (catMap.get(tx.category_id) ?? "Other") : "Uncategorized";
       if (!monthly[month]) monthly[month] = {};
@@ -54,7 +57,8 @@ export async function GET() {
     }
 
     const currentMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
-    const prevMonth = `${now.getFullYear()}-${String(now.getMonth()).padStart(2, "0")}`;
+    const prev = new Date(now.getFullYear(), now.getMonth() - 1, 1); // December in January
+    const prevMonth = `${prev.getFullYear()}-${String(prev.getMonth() + 1).padStart(2, "0")}`;
 
     const currentSpend = monthly[currentMonth] ?? {};
     const prevSpend = monthly[prevMonth] ?? {};
