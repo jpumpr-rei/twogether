@@ -139,8 +139,12 @@ export async function reconcileChanges(
     full: FetchedChanges | null;
   }
 ): Promise<SyncChanges> {
-  let added = full ? [...incremental.added, ...full.added] : incremental.added;
-  let modified = full ? [...incremental.modified, ...full.modified] : incremental.modified;
+  // Only the new accounts' history is needed. Everything else in `full` is already saved, and
+  // applying it again would reset the category of every transaction the user hasn't marked.
+  const newAccountIds = new Set([...replacements.values()].map((a) => a.account_id));
+  const isNew = (t: PlaidTxLike) => newAccountIds.has(t.account_id);
+  let added = [...incremental.added, ...(full?.added ?? []).filter(isNew)];
+  let modified = [...incremental.modified, ...(full?.modified ?? []).filter(isNew)];
 
   // ── Retired accounts keep their history ─────────────────────────────────────
   const retired = new Set<string>();
@@ -218,7 +222,7 @@ export async function reconcileChanges(
         .filter((t) => !superseded.has(t.transaction_id))
         .map((t) => {
           const held = repeatOf.get(t.transaction_id);
-          return held ? { ...t, pending_transaction_id: held } : t;
+          return held ? { ...t, pending_transaction_id: held, keep_category: true } : t;
         });
     added = link(added);
     modified = link(modified);

@@ -158,3 +158,16 @@ test("a replaced card's old account id still maps to it", () => {
   }]).get("i");
   assert.deepEqual([accountToCard.get("new"), accountToCard.get("old")], ["card-1", "card-1"]);
 });
+
+test("switching cards leaves the categories of everything already saved alone", async () => {
+  const db = new FakeDb();
+  const other = card({ id: "card-2", plaid_account_id: "checking", account_type: "checking" });
+  seed(db, { plaid_transaction_id: "c1", card_id: "card-2", category_id: "kept" });
+  seed(db, { plaid_transaction_id: "o1", category_id: "kept" });
+  await sync(db, {
+    cards: [card(), other], live: ["new", "checking"],
+    full: { ...none, added: [tx("c1", { account_id: "checking" }), tx("n1")] },
+  });
+  assert.deepEqual(rowsOf(db), [["c1", "card-2"], ["n1", "card-1"]]);
+  assert.deepEqual(db.tables.transactions.map((r) => r.category_id), ["kept", "kept"]);
+});
