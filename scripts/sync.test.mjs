@@ -373,3 +373,41 @@ test("rescaleSplits handles credits (negative transaction amounts) by total magn
     { category_id: "b", amount: 15 },
   ]);
 });
+
+// ── Accounts the user removed from the app ───────────────────────────────────
+test("charges on an account we hold no card for are not saved", async () => {
+  const db = new FakeDb();
+  await sync(db, {
+    added: [plaidTx(), plaidTx({ transaction_id: "r1", account_id: "acct-removed" })],
+    modified: [plaidTx({ transaction_id: "r2", account_id: "acct-removed" })],
+  });
+  assert.deepEqual(db.tables.transactions.map((r) => [r.plaid_transaction_id, r.card_id]), [["t1", "card-1"]]);
+});
+
+test("a charge already saved without a card is still deleted when the bank retires it", async () => {
+  const db = new FakeDb();
+  seedTx(db, { plaid_transaction_id: "p1", card_id: null });
+  await sync(db, {
+    added: [plaidTx({ pending_transaction_id: "p1", account_id: "acct-removed" })],
+    removed: [{ transaction_id: "p1" }],
+  });
+  assert.equal(db.tables.transactions.length, 0);
+});
+
+test("a pending charge that settles on a not-yet-linked replacement card keeps its edits", async () => {
+  const db = new FakeDb();
+  const row = seedTx(db, { plaid_transaction_id: "p1", category_id: "mine", category_manually_set: true });
+  const settled = plaidTx({ pending_transaction_id: "p1", account_id: "acct-new" });
+  await sync(db, { added: [settled], removed: [{ transaction_id: "p1" }] });
+  assert.deepEqual(db.tables.transactions.map((r) => r.plaid_transaction_id), ["p1"]);
+
+  // Once the card is switched, the full history is read again with the new account linked.
+  await applySyncChanges(
+    db,
+    { ...realisticParams, accountToCard: new Map([["acct-1", "card-1"], ["acct-new", "card-1"]]) },
+    { added: [settled], modified: [], removed: [{ transaction_id: "p1" }] }
+  );
+  const [kept, ...rest] = db.tables.transactions;
+  assert.equal(rest.length, 0);
+  assert.deepEqual([kept.id, kept.plaid_transaction_id, kept.category_id], [row.id, "t1", "mine"]);
+});

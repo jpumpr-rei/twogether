@@ -142,8 +142,8 @@ export async function syncCouple(
       }
 
       const incremental = await fetchChanges(accessToken, cursor);
-      // The new account's earlier transactions were already downloaded, and saved without a
-      // card, so on a replacement read the whole history once more to file them.
+      // The new account's earlier transactions were already downloaded, and skipped because it
+      // had no card, so on a replacement read the whole history once more to save them.
       const full = replacements.size > 0 && cursor ? await fetchChanges(accessToken, null) : null;
       const nextCursor = (full ?? incremental).nextCursor;
 
