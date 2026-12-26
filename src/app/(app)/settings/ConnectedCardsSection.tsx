@@ -2,7 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { removeCard } from "./actions";
+import { removeCard } from "../accounts/actions";
 import PlaidConnectButton from "@/components/ui/PlaidConnectButton";
 
 type CardRow = {

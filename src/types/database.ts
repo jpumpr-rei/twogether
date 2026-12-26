@@ -53,7 +53,6 @@ export interface Database {
           owner_id: string;
           plaid_item_id: string | null;
           plaid_account_id: string | null;
-          plaid_access_token: string | null;
           plaid_previous_account_ids: string[];
           plaid_replaced_at: string | null;
           institution_name: string;
@@ -70,7 +69,6 @@ export interface Database {
           owner_id: string;
           plaid_item_id?: string | null;
           plaid_account_id?: string | null;
-          plaid_access_token?: string | null;
           plaid_previous_account_ids?: string[];
           plaid_replaced_at?: string | null;
           institution_name: string;
@@ -85,7 +83,6 @@ export interface Database {
           owner_id?: string;
           plaid_item_id?: string | null;
           plaid_account_id?: string | null;
-          plaid_access_token?: string | null;
           plaid_previous_account_ids?: string[];
           plaid_replaced_at?: string | null;
           institution_name?: string;

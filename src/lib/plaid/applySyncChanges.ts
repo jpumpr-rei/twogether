@@ -14,9 +14,12 @@
  * accounts the user removed from the app; saved without a card, those would count in every
  * total and be visible to the whole household, even if the account was private.
  *
- * This module has no runtime imports so it can be unit tested directly
- * (see scripts/sync.test.mjs).
+ * A row that can't be saved doesn't hold up the others, but the run then fails at the end. The
+ * caller must not advance the cursor in that case, so the next sync tries the row again.
+ *
+ * Unit tested in scripts/sync.test.mjs.
  */
+import { SyncProblem } from "./syncProblem";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnySupabase = any;
@@ -395,6 +398,7 @@ export async function applySyncChanges(
 
   // Rows within a batch share the same columns, so a batch upsert can't blank out a
   // column that only some rows set (manual rows deliberately omit category fields).
+  let unsaved = 0;
   for (const rows of [autoRows, manualRows]) {
     for (const batch of chunk(rows, WRITE_CHUNK)) {
       const { error } = await supabase
@@ -402,13 +406,14 @@ export async function applySyncChanges(
         .upsert(batch, { onConflict: "plaid_transaction_id" });
       if (!error) continue;
 
-      // A single bad row shouldn't block the rest — retry individually and log.
+      // A single bad row shouldn't block the rest — retry individually.
       console.error("Batch upsert failed, retrying rows individually:", error);
       for (const one of batch) {
         const { error: rowError } = await supabase
           .from("transactions")
           .upsert(one, { onConflict: "plaid_transaction_id" });
         if (rowError) {
+          unsaved++;
           console.error(`Upsert failed for ${one.plaid_transaction_id}:`, rowError);
         }
       }
@@ -431,4 +436,10 @@ export async function applySyncChanges(
       .in("plaid_transaction_id", ids);
     if (error) throw error;
   });
+
+  if (unsaved > 0) {
+    throw new SyncProblem(
+      `${unsaved} transaction${unsaved === 1 ? "" : "s"} couldn't be saved. The next sync will try again.`
+    );
+  }
 }

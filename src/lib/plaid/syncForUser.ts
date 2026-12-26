@@ -23,8 +23,12 @@ export async function syncCoupleForUser(
   userSupabase: UserClient,
   coupleId: string,
   userId: string,
-  /** The user's own answer to "which account replaced this card?" (see cardReplacement.ts). */
-  replacement?: { cardId: string; accountId: string }
+  options: {
+    /** The user's own answer to "which account replaced this card?" (see cardReplacement.ts). */
+    replacement?: { cardId: string; accountId: string };
+    /** Go ahead even if the changes look unusual (see syncGuard.ts). */
+    allowUnusual?: boolean;
+  } = {}
 ) {
   // Created first so a missing SUPABASE_SERVICE_ROLE_KEY fails before any work is done.
   const admin = createAdminClient();
@@ -41,5 +45,5 @@ export async function syncCoupleForUser(
   const visibleCardIds = new Set(
     (cards ?? []).filter((c) => !c.is_private || c.owner_id === userId).map((c) => c.id)
   );
-  return syncCouple(admin, coupleId, { visibleCardIds, replacement });
+  return syncCouple(admin, coupleId, { ...options, visibleCardIds });
 }

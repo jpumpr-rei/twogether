@@ -22,6 +22,7 @@ jobs:
       matrix:
         include:
           - { name: Tests, run: npm test }
+          - { name: Database tests, run: npm run test:db }
           - { name: Types, run: npx next typegen && npx tsc --noEmit }
           - { name: Lint, run: npm run lint }
           - { name: Build, run: npm run build }

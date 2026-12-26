@@ -20,7 +20,7 @@ export async function GET(request: NextRequest) {
   const { data: cardRows, error: cardError } = await supabase
     .from("cards")
     .select("couple_id")
-    .not("plaid_access_token", "is", null)
+    .not("plaid_item_id", "is", null)
     .not("couple_id", "is", null);
 
   if (cardError) {

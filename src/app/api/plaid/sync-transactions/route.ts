@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { syncCoupleForUser } from "@/lib/plaid/syncForUser";
 
-export async function POST() {
+/** `{ allow_unusual: true }` applies changes the safety check stopped (see syncGuard.ts). */
+export async function POST(request: Request) {
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -17,14 +18,18 @@ export async function POST() {
     return NextResponse.json({ error: "No household found" }, { status: 400 });
   }
 
+  const body = await request.json().catch(() => null); // The body is optional
+
   try {
-    const { synced, errors } = await syncCoupleForUser(supabase, profile.couple_id, user.id);
+    const { synced, errors, paused } = await syncCoupleForUser(supabase, profile.couple_id, user.id, {
+      allowUnusual: body?.allow_unusual === true,
+    });
 
     if (errors.length > 0) {
       // Surface the first error message to the client so the UI can display it.
       // Use 502 so SyncButton's !res.ok branch fires.
       return NextResponse.json(
-        { error: errors[0], synced },
+        { error: errors[0], synced, paused },
         { status: 502 }
       );
     }

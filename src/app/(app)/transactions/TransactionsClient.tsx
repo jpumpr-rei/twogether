@@ -332,6 +332,7 @@ export default function TransactionsClient({
   const [multiSelectIds, setMultiSelectIds] = useState<Set<string>>(new Set());
   const [showBulkCategory, setShowBulkCategory] = useState(false);
   const [bulkSaving, setBulkSaving] = useState(false);
+  const [bulkError, setBulkError] = useState(false);
   const isMultiSelect = multiSelectIds.size > 0;
 
   // Starts multi-select when nothing is selected, otherwise toggles the row.
@@ -371,11 +372,14 @@ export default function TransactionsClient({
 
   async function handleBulkAssign(categoryId: string | null) {
     setBulkSaving(true);
+    setBulkError(false);
     setShowBulkCategory(false);
     try {
       await bulkRecategorize([...multiSelectIds], categoryId);
       exitMultiSelect();
       refresh();
+    } catch {
+      setBulkError(true);
     } finally {
       setBulkSaving(false);
     }
@@ -603,6 +607,9 @@ export default function TransactionsClient({
       {/* Bulk action bar — sits above the tab bar */}
       {isMultiSelect && (
         <div className="fixed bottom-0 inset-x-0 z-[55] bg-white border-t border-gray-200 shadow-lg pb-safe">
+          {bulkError && (
+            <p className="px-4 pt-3 text-sm text-red-500">Couldn&apos;t save. Please try again.</p>
+          )}
           <div className="px-4 py-3 flex items-center gap-2">
             {/* Cancel */}
             <button
