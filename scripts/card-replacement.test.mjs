@@ -179,8 +179,8 @@ const matched = (txs, held) => Object.fromEntries(matchRepeats(txs, held));
 
 test("a re-sent charge is recognised when the bank changed the merchant name", async () => {
   const db = new FakeDb();
-  seed(db, { plaid_transaction_id: "o1", merchant_name: "Arizmendi", category_id: "mine", category_manually_set: true });
-  await sync(db, { full: { ...none, added: [tx("n1", { merchant_name: "Arizmendi Cooperative" })] } });
+  seed(db, { plaid_transaction_id: "o1", merchant_name: "Corner Bakery", category_id: "mine", category_manually_set: true });
+  await sync(db, { full: { ...none, added: [tx("n1", { merchant_name: "Corner Bakery Cooperative" })] } });
   assert.deepEqual(rowsOf(db), [["n1", "card-1"]]);
   assert.equal(db.tables.transactions[0].category_id, "mine");
 });
@@ -191,7 +191,7 @@ test("same-day, same-price charges pair by closest name", () => {
   );
 });
 test("unrelated names pair only when the history was clearly sent again", () => {
-  const odd = tx("n1", { merchant_name: "Mtm" });
+  const odd = tx("n1", { merchant_name: "Pizza Place" });
   assert.deepEqual(matched([odd], [heldRow("o1", "DoorDash")]), {});
   assert.deepEqual(
     matched([odd, tx("n2", { date: "2026-12-09" })], [heldRow("o1", "DoorDash"), heldRow("o2", "Cafe", { date: "2026-12-09" })]),

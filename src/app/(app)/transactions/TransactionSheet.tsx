@@ -303,7 +303,7 @@ export default function TransactionSheet({
                 onClick={() => setMode("single")}
                 className="text-xs text-gray-400 font-medium hover:opacity-75 active:opacity-60"
               >
-                Don't split
+                Don&apos;t split
               </button>
             </div>
 
