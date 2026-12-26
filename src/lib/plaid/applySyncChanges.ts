@@ -28,6 +28,8 @@ export type PlaidTxLike = {
   date: string;
   pending: boolean;
   personal_finance_category?: { primary: string; detailed: string } | null;
+  /** Set when this is a charge we already hold under another id: its category stays as it is. */
+  keep_category?: boolean;
 };
 
 export type SyncChanges = {
@@ -319,7 +321,7 @@ export async function applySyncChanges(
         .update({
           plaid_transaction_id: tx.transaction_id,
           ...plaidFields,
-          ...(pending.category_manually_set ? {} : autoFields(tx)),
+          ...(pending.category_manually_set || tx.keep_category ? {} : autoFields(tx)),
         })
         .eq("id", pending.id)
         .eq("couple_id", coupleId);

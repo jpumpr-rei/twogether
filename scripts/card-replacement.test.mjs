@@ -3,6 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   findReplacements,
+  matchRepeats,
   reconcileChanges,
   unlinkedCreditAccounts,
 } from "../src/lib/plaid/cardReplacement.ts";
@@ -59,7 +60,8 @@ function seed(db, over) {
   const row = {
     id: db.nextId("tx"), couple_id: "c", card_id: "card-1", category_id: null, merchant_name: "Cafe",
     amount: 5, date: "2026-12-10", is_pending: false, is_transfer: false,
-    category_manually_set: false, note: null, created_at: "2026-12-11T00:00:00Z", ...over,
+    category_manually_set: false, note: null, created_at: "2026-12-11T00:00:00Z",
+    updated_at: "2026-12-11T00:00:00Z", ...over,
   };
   db.tables.transactions.push(row);
   return row;
@@ -157,4 +159,49 @@ test("a replaced card's old account id still maps to it", () => {
     plaid_item_id: "i", plaid_access_token: "t",
   }]).get("i");
   assert.deepEqual([accountToCard.get("new"), accountToCard.get("old")], ["card-1", "card-1"]);
+});
+
+test("switching cards leaves the categories of everything already saved alone", async () => {
+  const db = new FakeDb();
+  const other = card({ id: "card-2", plaid_account_id: "checking", account_type: "checking" });
+  seed(db, { plaid_transaction_id: "c1", card_id: "card-2", category_id: "kept" });
+  seed(db, { plaid_transaction_id: "o1", category_id: "kept" });
+  await sync(db, {
+    cards: [card(), other], live: ["new", "checking"],
+    full: { ...none, added: [tx("c1", { account_id: "checking" }), tx("n1")] },
+  });
+  assert.deepEqual(rowsOf(db), [["c1", "card-2"], ["n1", "card-1"]]);
+  assert.deepEqual(db.tables.transactions.map((r) => r.category_id), ["kept", "kept"]);
+});
+
+const heldRow = (id, merchant_name, over = {}) => ({ plaid_transaction_id: id, merchant_name, amount: "5.00", date: "2026-12-10", ...over });
+const matched = (txs, held) => Object.fromEntries(matchRepeats(txs, held));
+
+test("a re-sent charge is recognised when the bank changed the merchant name", async () => {
+  const db = new FakeDb();
+  seed(db, { plaid_transaction_id: "o1", merchant_name: "Arizmendi", category_id: "mine", category_manually_set: true });
+  await sync(db, { full: { ...none, added: [tx("n1", { merchant_name: "Arizmendi Cooperative" })] } });
+  assert.deepEqual(rowsOf(db), [["n1", "card-1"]]);
+  assert.equal(db.tables.transactions[0].category_id, "mine");
+});
+test("same-day, same-price charges pair by closest name", () => {
+  assert.deepEqual(
+    matched([tx("n1", { merchant_name: "Shop Inc" }), tx("n2", { merchant_name: "Cafe" })], [heldRow("oC", "Cafe"), heldRow("oS", "Shop")]),
+    { n1: "oS", n2: "oC" }
+  );
+});
+test("unrelated names pair only when the history was clearly sent again", () => {
+  const odd = tx("n1", { merchant_name: "Mtm" });
+  assert.deepEqual(matched([odd], [heldRow("o1", "DoorDash")]), {});
+  assert.deepEqual(
+    matched([odd, tx("n2", { date: "2026-12-09" })], [heldRow("o1", "DoorDash"), heldRow("o2", "Cafe", { date: "2026-12-09" })]),
+    { n1: "o1", n2: "o2" }
+  );
+});
+test("a late charge resembling one the switch already matched stays separate", async () => {
+  const db = new FakeDb();
+  const cards = [card({ plaid_account_id: "new", plaid_previous_account_ids: ["old"], plaid_replaced_at: "2026-12-15T12:00:00Z" })];
+  seed(db, { plaid_transaction_id: "n0", updated_at: "2026-12-15T11:59:50Z" });
+  await sync(db, { cards, replacements: new Map(), incremental: { ...none, added: [tx("n1")] } });
+  assert.deepEqual(rowsOf(db), [["n0", "card-1"], ["n1", "card-1"]]);
 });
