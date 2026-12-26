@@ -45,6 +45,7 @@ export type FetchedChanges = {
 
 const PAGE = 1000; // PostgREST's default row cap
 const LOOKUP_CHUNK = 100;
+const SWITCH_MARGIN_MS = 15 * 60_000; // Longer than a switch takes
 
 /** Whether the database has the columns needed to record a replacement. */
 export function canRecordReplacement(card: ReplaceableCard): boolean {
@@ -199,22 +200,15 @@ export async function reconcileChanges(
     const ownIds = new Set(candidates.map((t) => t.transaction_id));
     const rows = await readRows(supabase, coupleId, card.id, (q) => {
       const ranged = q.eq("is_pending", false).gte("date", dates[0]).lte("date", dates[dates.length - 1]);
-      return replacedAt ? ranged.lt("created_at", replacedAt) : ranged;
+      if (!replacedAt) return ranged;
+      // Rows the switch updated are already matched; a look-alike of one is a separate charge.
+      const beforeSwitch = new Date(Date.parse(replacedAt) - SWITCH_MARGIN_MS).toISOString();
+      return ranged.lt("created_at", beforeSwitch).lt("updated_at", beforeSwitch);
     });
-    const unclaimed = new Map<string, string[]>();
-    for (const row of rows) {
-      if (!row.plaid_transaction_id || ownIds.has(row.plaid_transaction_id)) continue;
-      const key = sameChargeKey(row.date, Number(row.amount), row.merchant_name);
-      unclaimed.set(key, [...(unclaimed.get(key) ?? []), row.plaid_transaction_id]);
-    }
-
-    const repeatOf = new Map<string, string>(); // new transaction id -> the id we hold
-    for (const [id, tx] of new Map(candidates.map((t) => [t.transaction_id, t]))) {
-      const held = unclaimed
-        .get(sameChargeKey(tx.date, tx.amount, tx.merchant_name ?? tx.name))
-        ?.shift();
-      if (held) repeatOf.set(id, held);
-    }
+    const repeatOf = matchRepeats(
+      [...new Map(candidates.map((t) => [t.transaction_id, t])).values()],
+      rows.filter((r) => r.plaid_transaction_id && !ownIds.has(r.plaid_transaction_id))
+    );
     // The old id's copy may be in the same download; only the new one is kept.
     const superseded = new Set(repeatOf.values());
     const link = (txs: PlaidTxLike[]) =>
@@ -231,8 +225,38 @@ export async function reconcileChanges(
   return { added, modified, removed: [...removed].map((transaction_id) => ({ transaction_id })) };
 }
 
-function sameChargeKey(date: string, amount: number, merchant: string | null | undefined): string {
-  return `${date}|${Math.round(amount * 100)}|${normalize(merchant)}`;
+/**
+ * Pairs re-sent charges with the rows we already hold, one to one: new transaction id -> the
+ * id we hold. Date and amount must be equal. The merchant name often is not (a bank can send
+ * "Arizmendi" first and "Arizmendi Cooperative" later), so the closest names pair up first.
+ */
+export function matchRepeats(txs: PlaidTxLike[], held: HeldRow[]): Map<string, string> {
+  const repeatOf = new Map<string, string>();
+  const open = new Map<string, HeldRow[]>();
+  const keyOf = (date: string, amount: number) => `${date}|${Math.round(amount * 100)}`;
+  for (const row of held) {
+    const key = keyOf(row.date, Number(row.amount));
+    open.set(key, [...(open.get(key) ?? []), row]);
+  }
+
+  const pairUp = (isSame: (a: string, b: string) => boolean) => {
+    for (const tx of txs) {
+      if (repeatOf.has(tx.transaction_id)) continue;
+      const rows = open.get(keyOf(tx.date, tx.amount)) ?? [];
+      const name = normalize(tx.merchant_name ?? tx.name);
+      const i = rows.findIndex((r) => isSame(name, normalize(r.merchant_name)));
+      if (i >= 0) repeatOf.set(tx.transaction_id, rows.splice(i, 1)[0].plaid_transaction_id);
+    }
+  };
+  pairUp((a, b) => a === b);
+  pairUp((a, b) => {
+    const words = new Set(a.split(" "));
+    return b !== "" && b.split(" ").some((word) => words.has(word));
+  });
+  // Unrelated names only count when the bank clearly did send the old history again;
+  // otherwise this could be a different purchase that happens to cost the same.
+  if (held.length > 0 && repeatOf.size >= held.length / 2) pairUp(() => true);
+  return repeatOf;
 }
 
 type HeldRow = {
