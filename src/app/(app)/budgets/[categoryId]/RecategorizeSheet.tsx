@@ -27,6 +27,7 @@ export default function RecategorizeSheet({
   const [applyToAll, setApplyToAll] = useState(false);
   const [pickingCategory, setPickingCategory] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const categoryMap = new Map(categories.map((c) => [c.id, c]));
   const currentCategory = categoryId ? (categoryMap.get(categoryId) ?? null) : null;
@@ -88,11 +89,14 @@ export default function RecategorizeSheet({
   }
 
   // ── Main sheet ────────────────────────────────────────────────────────────
-  async function handleSave() {
+  async function save(action: () => Promise<void>) {
     setSaving(true);
+    setError(null);
     try {
-      await recategorize(tx.id, categoryId, applyToAll, tx.merchant_name);
+      await action();
       onSaved();
+    } catch {
+      setError("Couldn't save. Please try again.");
     } finally {
       setSaving(false);
     }
@@ -170,16 +174,10 @@ export default function RecategorizeSheet({
           </button>
         )}
 
+        {error && <p className="text-sm text-red-500 mb-3">{error}</p>}
+
         <button
-          onClick={async () => {
-            setSaving(true);
-            try {
-              await markAsPayment(tx.id, true);
-              onSaved();
-            } finally {
-              setSaving(false);
-            }
-          }}
+          onClick={() => save(() => markAsPayment(tx.id, true))}
           disabled={saving}
           className="w-full text-gray-500 font-medium text-sm py-2.5 border border-gray-200 rounded-xl hover:bg-gray-50 active:bg-gray-50 mb-3 disabled:opacity-50"
         >
@@ -187,7 +185,7 @@ export default function RecategorizeSheet({
         </button>
 
         <button
-          onClick={handleSave}
+          onClick={() => save(() => recategorize(tx.id, categoryId, applyToAll, tx.merchant_name))}
           disabled={saving}
           className="w-full bg-orange-500 text-white font-semibold rounded-xl py-3.5 text-sm disabled:opacity-50 hover:bg-orange-600 active:bg-orange-600"
         >

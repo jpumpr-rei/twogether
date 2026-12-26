@@ -36,6 +36,7 @@ export default function TransactionSheet({
   // null = not picking; "single" = picking for single mode; number = picking for splits[n]
   const [pickingFor, setPickingFor] = useState<"single" | number | null>(null);
   const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const categoryMap = new Map(categories.map((c) => [c.id, c]));
   const currentCategory = categoryId ? (categoryMap.get(categoryId) ?? null) : null;
@@ -68,14 +69,25 @@ export default function TransactionSheet({
     setSplits((prev) => prev.filter((_, i) => i !== index));
   }
 
-  async function handleSaveSingle() {
+  async function save(action: () => Promise<void>) {
     setSaving(true);
-    if (paymentMode === "payment") {
-      await markAsPayment(tx.id, true);
-    } else {
-      await recategorize(tx.id, categoryId, applyToAll, tx.merchant_name ?? null);
+    setError(null);
+    try {
+      await action();
+    } catch {
+      setError("Couldn't save. Please try again.");
+      setSaving(false);
+      return;
     }
     onSaved();
+  }
+
+  function handleSaveSingle() {
+    return save(() =>
+      paymentMode === "payment"
+        ? markAsPayment(tx.id, true)
+        : recategorize(tx.id, categoryId, applyToAll, tx.merchant_name ?? null)
+    );
   }
 
   async function handleSaveSplits() {
@@ -87,9 +99,7 @@ export default function TransactionSheet({
       { category_id: splits[splits.length - 1].category_id, amount: remainder },
     ];
     if (finalSplits.some((s) => s.amount <= 0)) return;
-    setSaving(true);
-    await saveSplits(tx.id, finalSplits);
-    onSaved();
+    await save(() => saveSplits(tx.id, finalSplits));
   }
 
   // ── Category picker overlay ──────────────────────────────────────────────
@@ -207,6 +217,8 @@ export default function TransactionSheet({
             Payment
           </button>
         </div>
+
+        {error && <p className="text-sm text-red-500 mb-3">{error}</p>}
 
         {/* ── Single category mode ── */}
         {mode === "single" && (
