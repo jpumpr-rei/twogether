@@ -23,14 +23,21 @@ export default function SyncButton({
 }) {
   const [syncing, setSyncing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [paused, setPaused] = useState(false);
   const [syncedAt, setSyncedAt] = useState<string | null>(lastSyncedAt);
 
-  async function handleSync() {
+  async function handleSync(allowUnusual: boolean) {
     setSyncing(true);
     setError(null);
+    setPaused(false);
     try {
-      const res = await fetch("/api/plaid/sync-transactions", { method: "POST" });
+      const res = await fetch("/api/plaid/sync-transactions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ allow_unusual: allowUnusual }),
+      });
       const data = await res.json();
+      setPaused(data.paused === true);
       if (!res.ok) throw new Error(data.error || "Sync failed");
       setSyncedAt(new Date().toISOString());
       onSynced();
@@ -46,7 +53,7 @@ export default function SyncButton({
   return (
     <div className="flex flex-col items-end gap-0.5">
       <button
-        onClick={handleSync}
+        onClick={() => handleSync(false)}
         disabled={syncing}
         className="flex items-center gap-1.5 text-xs font-medium text-orange-500 disabled:opacity-50 py-1 px-2 rounded-lg hover:bg-orange-50 active:bg-orange-50"
       >
@@ -54,9 +61,17 @@ export default function SyncButton({
         {syncing ? "Syncing…" : "Sync"}
       </button>
       {error
-        ? <p className="text-xs text-red-400 pr-2">{error}</p>
+        ? <p className="text-xs text-red-400 pr-2 text-right max-w-56">{error}</p>
         : label && <p className="text-xs text-gray-400 pr-2">{label}</p>
       }
+      {paused && (
+        <button
+          onClick={() => handleSync(true)}
+          className="text-xs font-medium text-gray-500 underline py-1 px-2 active:opacity-60"
+        >
+          Sync anyway
+        </button>
+      )}
     </div>
   );
 }

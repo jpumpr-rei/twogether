@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
+import { createAdminClient } from "@/lib/supabase/admin";
 import { plaidClient } from "@/lib/plaid/client";
+import { readItemTokens } from "@/lib/plaid/itemTokens";
 
 export async function GET() {
   const supabase = await createClient();
@@ -19,20 +21,17 @@ export async function GET() {
 
   const { data: cards } = await supabase
     .from("cards")
-    .select("id, plaid_item_id, plaid_account_id, plaid_access_token")
+    .select("id, plaid_item_id, plaid_account_id")
     .eq("couple_id", profile.couple_id)
     .eq("is_active", true);
 
   const balances: Record<string, number | null> = {};
-  const seenItems = new Set<string>();
 
   // One Plaid call per unique item — run in parallel
-  const itemTokens = new Map<string, string>();
-  for (const card of cards ?? []) {
-    if (card.plaid_access_token && card.plaid_item_id && !itemTokens.has(card.plaid_item_id)) {
-      itemTokens.set(card.plaid_item_id, card.plaid_access_token);
-    }
-  }
+  const itemTokens = await readItemTokens(
+    createAdminClient(),
+    (cards ?? []).map((c) => c.plaid_item_id)
+  );
 
   const results = await Promise.allSettled(
     Array.from(itemTokens.entries()).map(async ([, token]) => {
@@ -56,7 +55,6 @@ export async function GET() {
     if (card.plaid_account_id) {
       balances[card.id] = plaidBalanceMap.get(card.plaid_account_id) ?? null;
     }
-    seenItems.add(card.id);
   }
 
   return NextResponse.json({ balances });

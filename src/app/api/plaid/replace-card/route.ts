@@ -3,6 +3,8 @@
  *
  *   { card_id }              -> the bank's credit accounts that could be the new card
  *   { card_id, account_id }  -> make the card follow that account, and sync
+ *
+ * With `allow_unusual: true`, also applies changes the safety check stopped (see syncGuard.ts).
  */
 import { NextResponse } from "next/server";
 import { plaidClient } from "@/lib/plaid/client";
@@ -58,11 +60,12 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "That card is no longer available" }, { status: 409 });
   }
 
+  let paused = false;
   try {
-    await syncCoupleForUser(supabase, coupleId, user.id, {
-      cardId: card.id,
-      accountId: body.account_id,
-    });
+    ({ paused } = await syncCoupleForUser(supabase, coupleId, user.id, {
+      replacement: { cardId: card.id, accountId: body.account_id },
+      allowUnusual: body.allow_unusual === true,
+    }));
   } catch (err) {
     console.error("replace-card: sync failed:", err);
   }
@@ -74,7 +77,15 @@ export async function POST(request: Request) {
     .eq("id", card.id)
     .single();
   if (updated?.plaid_account_id !== body.account_id) {
-    return NextResponse.json({ error: "Couldn't switch cards — please try again" }, { status: 502 });
+    return NextResponse.json(
+      {
+        error: paused
+          ? "Switching would delete or repeat many saved charges, so nothing was changed."
+          : "Couldn't switch cards — please try again",
+        paused,
+      },
+      { status: 502 }
+    );
   }
   return NextResponse.json({ success: true });
 }

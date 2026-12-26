@@ -26,6 +26,9 @@ type AnySupabase = any;
 import { plaidClient } from "./client";
 import { bestCategory } from "./categorize";
 import { applySyncChanges, type PlaidTxLike } from "./applySyncChanges";
+import { readItemTokens } from "./itemTokens";
+import { findUnusualChanges } from "./syncGuard";
+import { SyncPaused, SyncProblem } from "./syncProblem";
 import { planItems, countReportable } from "./syncScope";
 import {
   canRecordReplacement,
@@ -76,31 +79,45 @@ export async function syncCouple(
     visibleCardIds?: ReadonlySet<string>;
     /** The user's own answer to "which account replaced this card?". */
     replacement?: { cardId: string; accountId: string };
+    /** The user has seen that these changes are unusual and wants them anyway (syncGuard.ts). */
+    allowUnusual?: boolean;
   } = {}
-): Promise<{ synced: number; errors: string[] }> {
-  const { data: cards } = await supabase
+): Promise<{ synced: number; errors: string[]; paused: boolean }> {
+  const { data: cardRows, error: cardsError } = await supabase
     .from("cards")
     // "*" rather than a column list, so syncing still works before
     // migration_card_replacement.sql has added its columns.
     .select("*")
     .eq("couple_id", coupleId)
-    .not("plaid_access_token", "is", null);
+    .not("plaid_item_id", "is", null);
+  // Otherwise a failed read would look like a household with nothing to sync.
+  if (cardsError) throw new Error(`Could not read cards: ${cardsError.message}`);
+  if (!cardRows.length) return { synced: 0, errors: [], paused: false };
 
-  if (!cards?.length) return { synced: 0, errors: [] };
+  const tokens = await readItemTokens(
+    supabase,
+    cardRows.map((c: { plaid_item_id: string }) => c.plaid_item_id)
+  );
+  const cards = cardRows.map((c: { plaid_item_id: string }) => ({
+    ...c,
+    plaid_access_token: tokens.get(c.plaid_item_id) ?? null,
+  }));
 
   // Group cards by Plaid item and, for a user-triggered sync, drop the items none of
   // whose accounts the user can see.
   const itemMap = planItems(cards, options.visibleCardIds);
-  if (itemMap.size === 0) return { synced: 0, errors: [] };
+  if (itemMap.size === 0) return { synced: 0, errors: [], paused: false };
 
   // This couple's categories only. The service-role client isn't limited by row-level
   // security, so without the filter other couples' custom categories would match too.
-  const { data: categories } = await supabase
+  const { data: categories, error: categoriesError } = await supabase
     .from("categories")
     .select("id, name")
     .or(`is_default.eq.true,couple_id.eq.${coupleId}`);
+  // Without them, every new transaction would be saved uncategorized.
+  if (categoriesError) throw new Error(`Could not read categories: ${categoriesError.message}`);
   const categoryMap = new Map<string, string>();
-  for (const cat of categories ?? []) {
+  for (const cat of categories) {
     categoryMap.set((cat.name as string).toLowerCase(), cat.id as string);
   }
 
@@ -115,6 +132,7 @@ export async function syncCouple(
 
   let totalSynced = 0;
   const errors: string[] = [];
+  let paused = false;
 
   for (const [itemId, { accessToken, accountToCard, cursor }] of itemMap) {
     try {
@@ -159,6 +177,16 @@ export async function syncCouple(
       // The old ids stay in the map: their history belongs to the same card.
       for (const [cardId, account] of replacements) accountToCard.set(account.account_id, cardId);
 
+      const unusual = options.allowUnusual
+        ? null
+        : await findUnusualChanges(supabase, { coupleId, accountToCard }, changes);
+      if (unusual) {
+        console.error(`Sync paused for item ${itemId}:`, unusual);
+        throw new SyncPaused(
+          "Sync paused: your bank sent changes that would delete or repeat many saved charges. Nothing was changed."
+        );
+      }
+
       await applySyncChanges(supabase, { coupleId, accountToCard, categorize }, changes);
 
       // Saved only once the transactions are in, so a failed run is simply repeated.
@@ -190,11 +218,13 @@ export async function syncCouple(
 
       // Write the cursor to every card row for this item so the next sync
       // resumes from the right position regardless of which card is read first.
-      await supabase
+      const { error: cursorError } = await supabase
         .from("cards")
         .update({ plaid_sync_cursor: nextCursor })
         .eq("couple_id", coupleId)
         .eq("plaid_item_id", itemId);
+      // Everything is saved; the next sync just reads the same changes again.
+      if (cursorError) console.error(`Could not save the sync position of ${itemId}:`, cursorError);
 
       totalSynced += countReportable(
         [...changes.added, ...changes.modified],
@@ -207,7 +237,9 @@ export async function syncCouple(
       // Plaid errors arrive as Axios response errors with a structured body.
       type PlaidErrBody = { display_message?: string; error_message?: string; error_code?: string };
       const body = (err as { response?: { data?: PlaidErrBody } })?.response?.data;
+      if (err instanceof SyncPaused) paused = true;
       const message =
+        (err instanceof SyncProblem ? err.message : null) ||
         body?.display_message ||
         body?.error_message ||
         (body?.error_code ? `Plaid error: ${body.error_code}` : null) ||
@@ -216,10 +248,14 @@ export async function syncCouple(
     }
   }
 
-  await supabase
-    .from("couples")
-    .update({ last_synced_at: new Date().toISOString() })
-    .eq("id", coupleId);
+  // "Last synced" stays old while something is failing, so a problem in the nightly sync shows.
+  if (errors.length === 0) {
+    const { error } = await supabase
+      .from("couples")
+      .update({ last_synced_at: new Date().toISOString() })
+      .eq("id", coupleId);
+    if (error) console.error("Could not save the last sync time:", error);
+  }
 
-  return { synced: totalSynced, errors };
+  return { synced: totalSynced, errors, paused };
 }

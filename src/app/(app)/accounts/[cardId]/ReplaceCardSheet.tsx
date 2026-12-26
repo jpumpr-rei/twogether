@@ -13,7 +13,11 @@ async function post(url: string, body: object) {
     body: JSON.stringify(body),
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || "Something went wrong. Please try again.");
+  if (!res.ok) {
+    throw new Error(data.error || "Something went wrong. Please try again.", {
+      cause: data.paused ? "paused" : undefined,
+    });
+  }
   return data;
 }
 
@@ -39,6 +43,8 @@ export default function ReplaceCardSheet({
   const [token, setToken] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null); // "link", or the account being saved
   const [error, setError] = useState<string | null>(null);
+  // The account whose switch was stopped by the safety check; choosing it again goes ahead.
+  const [pausedId, setPausedId] = useState<string | null>(null);
 
   const load = useCallback(
     () =>
@@ -96,9 +102,14 @@ export default function ReplaceCardSheet({
     setBusy(accountId);
     setError(null);
     try {
-      await post("/api/plaid/replace-card", { card_id: cardId, account_id: accountId });
+      await post("/api/plaid/replace-card", {
+        card_id: cardId,
+        account_id: accountId,
+        allow_unusual: accountId === pausedId,
+      });
       onReplaced();
     } catch (err) {
+      setPausedId(err instanceof Error && err.cause === "paused" ? accountId : null);
       setError(messageOf(err));
       setBusy(null);
     }
@@ -134,7 +145,7 @@ export default function ReplaceCardSheet({
               {c.mask && <span className="text-gray-400"> ·· {c.mask}</span>}
             </span>
             <span className="text-orange-500 font-semibold flex-shrink-0">
-              {busy === c.id ? "Switching…" : "Use this"}
+              {busy === c.id ? "Switching…" : pausedId === c.id ? "Switch anyway" : "Use this"}
             </span>
           </button>
         ))}

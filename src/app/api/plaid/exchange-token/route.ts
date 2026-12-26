@@ -1,15 +1,10 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { plaidClient } from "@/lib/plaid/client";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { deleteItemToken } from "@/lib/plaid/itemTokens";
+import { saveLinkedCards, type LinkedAccount } from "@/lib/plaid/linkedCards";
 import { syncCoupleForUser } from "@/lib/plaid/syncForUser";
-
-type PlaidAccount = {
-  id: string;
-  name: string;
-  type: string;
-  subtype: string | null;
-  mask: string | null;
-};
 
 export async function POST(request: Request) {
   const supabase = await createClient();
@@ -21,7 +16,7 @@ export async function POST(request: Request) {
       public_token: string;
       institution_name: string;
       institution_id: string;
-      accounts: PlaidAccount[];
+      accounts: LinkedAccount[];
     };
 
   void institution_id; // stored on cards via institution_name for now
@@ -45,22 +40,26 @@ export async function POST(request: Request) {
   const accessToken = tokenResponse.data.access_token;
   const itemId = tokenResponse.data.item_id;
 
-  // Upsert each account as a card row
-  for (const account of accounts) {
-    await supabase.from("cards").upsert(
-      {
-        couple_id: coupleId,
-        owner_id: user.id,
-        plaid_item_id: itemId,
-        plaid_account_id: account.id,
-        plaid_access_token: accessToken,
-        institution_name,
-        account_name: account.name,
-        last_four: account.mask ?? null,
-        account_type: account.subtype ?? account.type,
-        is_active: true,
-      },
-      { onConflict: "plaid_account_id" }
+  const admin = createAdminClient();
+  try {
+    await saveLinkedCards(admin, {
+      coupleId,
+      ownerId: user.id,
+      itemId,
+      accessToken,
+      institutionName: institution_name,
+      accounts,
+    });
+  } catch (err) {
+    console.error("Could not save the linked accounts:", err);
+    // Don't leave behind a bank connection the app can't show or remove.
+    await Promise.allSettled([
+      plaidClient.itemRemove({ access_token: accessToken }),
+      deleteItemToken(admin, itemId),
+    ]);
+    return NextResponse.json(
+      { error: "Couldn't save your accounts. Please connect again." },
+      { status: 500 }
     );
   }
 
